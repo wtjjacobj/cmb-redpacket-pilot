@@ -1,0 +1,30 @@
+# Runtime data, phone screenshots, ledgers, tokens, device histories (NEVER commit!)
+runtime/
+data/
+models/
+.env
+.env.local
+*.log
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Android local SDK paths, Gradle caches & build outputs
+android_app/local.properties
+android_app/.gradle/
+android_app/build/
+android_app/app/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# OS / IDE junk
+.DS_Store
+.idea/
+.vscode/
+*.swp

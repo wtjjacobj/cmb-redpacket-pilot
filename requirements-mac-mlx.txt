@@ -1,0 +1,5 @@
+# Optional Apple Silicon (M-series Mac) native local VLM + Vision OCR dependencies
+-r requirements.txt
+mlx-vlm>=0.6.0
+ocrmac>=1.0.0
+huggingface-hub>=0.25.0

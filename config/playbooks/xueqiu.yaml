@@ -1,0 +1,54 @@
+domain: xueqiu
+name: "雪球每日五连（闯关/划划看/刮刮乐/猜涨跌/开锦囊）"
+package: "com.xueqiu.android"
+max_steps: 90
+subtasks:
+  - id: "guess_direction"
+    name: "猜涨跌"
+    cutoff_hhmm: "14:30"
+    rules:
+      - "14:30 之后若页面最新涨跌为空或已截止，直接 skip_item，不强行参与。"
+      - "若页面已显示『您已竞猜看涨』或『您已竞猜看跌』，直接 finish_subtask，严禁点『分享重猜』『炫耀』。"
+      - "根据当前页面显示的实时最新净值与涨跌幅判断看涨/看跌并提交一次。"
+  - id: "chuangguan"
+    name: "闯关"
+    rules:
+      - "通常为 5 道基金/ETF/理财单选题（如 581050），仔细读题干与 A/B/C/D 选项，通过 SoM 编号准确选择正确选项。"
+      - "每题在 quiz_answer 中记录选项字母（如 A/B/C/D），全部完成出现满分/完成页即 finish_subtask，不点炫耀/分享/加关注/报名。"
+  - id: "huahuakan"
+    name: "划划看"
+    rules:
+      - "通常为 6 道『事实（对）』/『误区（错）』判断题，先认真判断金融/基金题干对错。"
+      - "页面底部为两个纯图标圆形按钮（通常没有文字编号框）：左侧红色 ×（错/误区）中心约 norm_xy=[240, 825]，右侧蓝色 ✓（对/事实）中心约 norm_xy=[760, 825]；若无对应编号框，必须用 action='tap_norm' 精确点击对应圆心，绝不误点周围 toast 或免责声明文字。"
+      - "每题在 quiz_answer 中记录『对』或『错』，6 题完成后 finish_subtask。"
+  - id: "guaguale"
+    name: "刮刮乐"
+    rules:
+      - "通常为 3 道单选题（如 581030）+ 刮开涂层领奖。注意区分主动ETF（超越业绩比较基准）与被动ETF，以及公募双十限制（单只证券不超10%）。"
+      - "答题后出现『立即刮奖』按钮时点击它；到达含『刮奖区』涂层的页面时，严禁 tap 顶部『刮』字装饰图标，必须输出 action='swipe', swipe_dir='scratch' 刮开涂层！"
+      - "刮开后记录中奖金额（如 0.88元）或未中奖结果后立即 finish_subtask，绝不点炫耀、分享、加关注、去买入、去报名。"
+  - id: "kaijinnang"
+    name: "开锦囊"
+    rules:
+      - "检查置顶与最新帖子日期：若没有当天的新活动帖（仅旧日期或无答题入口的普通文章），直接 skip_item 并说明最新帖日期。"
+wechat_report:
+  enabled_by_default: false
+  target_group: "稳健增值交流群"
+  format_template: "{activity}：{answers}"
+  include_explanation: false
+rules:
+  - "严禁点击：炫耀、分享、分享重猜、加关注、报名、点击报名、买入、开户、底部『回答问题...』评论框。"
+  - "进入『球友福利』帖子后，只点击正文中的蓝色活动链接（如 >>>答题赢奖金<<< / 立即参与），绝不点击底部『回答问题...』评论输入框。"
+  - "答题页面必须先读清题干再选 SoM 编号，同时填写 quiz_answer 以便自动汇总群消息。"
+  - "遇到登录墙、验证码或风控弹窗，立即 hard_stop。"
+page_states:
+  - "xueqiu_feed"
+  - "quiz_single_choice"
+  - "quiz_true_false"
+  - "scratch_card"
+  - "guess_up_down"
+  - "jinnang_list"
+  - "reward_result"
+  - "already_done"
+  - "login_or_captcha"
+  - "unknown"

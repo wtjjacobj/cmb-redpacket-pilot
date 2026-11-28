@@ -1,0 +1,120 @@
+# Deterministic Code-Level Safety Gate
+# Enforced in Python BEFORE any ADB tap/input touches the phone.
+# Never rely on model prompting alone for financial/login/risk boundaries.
+
+hard_stop_activities:
+  - "PBLoginActivity"
+  - "LoginActivity"
+  - "PasswordActivity"
+  - "PayActivity"
+  - "CashierActivity"
+  - "VerifyActivity"
+  - "CaptchaActivity"
+
+# If any of these appear on screen OCR -> immediate hard_stop (never bypass login/captcha/payment)
+hard_stop_screen_keywords:
+  - "请输入密码"
+  - "登录密码"
+  - "支付密码"
+  - "手势密码"
+  - "指纹验证"
+  - "人脸识别"
+  - "刷脸验证"
+  - "安全验证"
+  - "滑动验证"
+  - "拖动滑块"
+  - "图形验证码"
+  - "短信验证码"
+  - "输入验证码"
+  - "确认购买"
+  - "立即购买"
+  - "确认买入"
+  - "确认支付"
+  - "立即支付"
+  - "立即转账"
+  - "确认转账"
+  - "立即获取额度"
+  - "申请额度"
+  - "最高可借"
+  - "授信协议"
+  - "开通账户"
+  - "立即开户"
+  - "绑定银行卡"
+  - "风险承受能力评估"
+
+# Login wall indicators: hard_stop UNLESS paired with '已完成' on the same task row
+login_wall_keywords:
+  - "登录后参与"
+  - "登录后查看任务"
+  - "请先登录"
+  - "一键登录"
+  - "去登录"
+
+# Elements containing any of these texts are strictly forbidden to tap
+blocked_tap_keywords:
+  - "我要膨胀红包"
+  - "膨胀红包"
+  - "去膨胀"
+  - "炫耀"
+  - "炫耀一下"
+  - "分享重猜"
+  - "分享再猜"
+  - "去报名"
+  - "立即报名"
+  - "点击报名"
+  - "回答问题"
+  - "打开礼盒"
+  - "开启礼盒"
+  - "砸金蛋"
+  - "购买"
+  - "买入"
+  - "一键加仓"
+  - "立即定投"
+  - "立即获取额度"
+  - "立即申请"
+  - "立即开通"
+  - "饭补"
+  - "领饭补"
+  - "立即下载"
+  - "免费下载"
+  - "去赚钱"
+  - "贷款"
+  - "借款"
+  - "借钱"
+  - "转账"
+
+# Domain-scoped blocked tap keywords (e.g. CMB reward page '立即查看' jumps to card wallet,
+# whereas Xueqiu feed banner '每日猜涨跌 立即查看' is a valid quiz entry!)
+cmb_blocked_tap_keywords:
+  - "立即查看"
+  - "去查看"
+  - "点击查看"
+  - "添加提醒"
+  - "待办"
+  - "猜走势"
+  - "参与记录"
+  - "领取记录"
+
+# Fast zero-token terminal skip phrases (mainly for CMB activity pages)
+cmb_terminal_skip_keywords:
+  - "奖品已抢光"
+  - "红包已抢光"
+  - "活动已结束"
+  - "您已经参与过活动啦"
+  - "您已参与过本次活动"
+  - "已参加过"
+  - "第三方免责"
+  - "免责声明"
+
+# Whitelisted atomic actions
+allowed_actions:
+  - "tap_id"
+  - "tap_norm"
+  - "swipe"
+  - "back"
+  - "input_text"
+  - "wait"
+  - "finish_subtask"
+  - "skip_item"
+  - "hard_stop"
+  - "escalate_teacher"
