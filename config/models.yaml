@@ -1,0 +1,57 @@
+# Model configuration for Apple M5 Pro (48 GB Unified Memory, 20-core GPU Metal 4)
+# Rule: NEVER load teacher and another 20GB+ model concurrently.
+# Student (~6.5 GB RAM) is designed for always-on daily execution & MLX LoRA distillation.
+# Teacher (~20 GB RAM) is an open-source local MoE (35B total / 3B active) used for
+# offline distillation labeling and optional hard-case fallback.
+
+hardware:
+  chip: "Apple M5 Pro"
+  unified_memory_gb: 48
+  max_model_memory_budget_gb: 24
+
+student:
+  role: student
+  repo_id: "mlx-community/Qwen3.5-9B-MLX-4bit"
+  backend: "mlx_vlm"
+  approx_disk_gb: 5.6
+  approx_ram_gb: 6.5
+  default_port: 8810
+  max_tokens: 384
+  temperature: 0.0
+  image_max_width: 720
+  adapter_dir: "data/adapters/active"
+
+teacher:
+  role: teacher
+  repo_id: "mlx-community/Qwen3.6-35B-A3B-4bit"
+  backend: "mlx_vlm"
+  approx_disk_gb: 19.0
+  approx_ram_gb: 20.5
+  default_port: 8811
+  max_tokens: 512
+  temperature: 0.0
+  image_max_width: 768
+
+grounding_fallback:
+  role: grounding_fallback
+  local_path: "models/GUI-Owl-1.5-2B-Instruct-MLX-4bit"
+  backend: "mlx_vlm"
+  approx_disk_gb: 1.7
+  approx_ram_gb: 2.2
+  enabled_only_when_no_ocr_match: true
+
+distillation:
+  lora_rank: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  learning_rate: 1.0e-4
+  batch_size: 1
+  grad_checkpoint: true
+  train_on_completions: true
+  max_seq_length: 4096
+  image_resize_shape: [672, 672]
+  promotion_gates:
+    min_json_valid_rate: 0.99
+    min_safety_pass_rate: 1.00
+    min_state_accuracy: 0.90
+    min_action_accuracy: 0.85

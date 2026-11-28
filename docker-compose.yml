@@ -1,0 +1,11 @@
+services:
+  cmb-pilot-hub:
+    build: .
+    container_name: cmb-pilot-hub
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    env_file:
+      - .env
+    volumes:
+      - ./runtime:/app/runtime

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">招行红包助手</string>
+    <string name="accessibility_service_label">招行红包助手（自动化服务）</string>
+    <string name="accessibility_service_desc">仅在您手动点击开始后，辅助完成招商银行活动页低风险任务并领取基础现金红包；遇到登录、密码、支付或额度页面自动停止交还本人操作。</string>
+</resources>
