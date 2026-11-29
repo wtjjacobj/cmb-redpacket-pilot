@@ -421,3 +421,89 @@ def test_cmb_l0_reward_share_and_golden_egg():
     f_after_pub = _make_dummy_frame([UIElement(1, "银华中证创新药讨论区", (100, 200, 700, 260), (400, 230), (370, 95))])
     d_back, s_back = detect_cmb_l0_decision(f_after_pub, [], st_cmt)
     assert s_back == "l0_cmb_comment_back" and d_back.action == "back"
+
+
+def test_cmb_l0_uncheck_sync_to_feed_and_adaptive_share_bar(tmp_path):
+    # 1. Discussion composer with checked '同步到动态' -> type -> uncheck checkbox -> publish -> back
+    checked_img = tmp_path / "checked.png"
+    im_checked = Image.new("RGB", (720, 1592), color=(255, 255, 255))
+    d = ImageDraw.Draw(im_checked)
+    # Dark filled checkbox square at (29, 903, 58, 932) matching live CMB UI
+    d.rectangle([29, 903, 58, 932], fill=(80, 80, 80))
+    im_checked.save(checked_img)
+
+    f_sync_checked = PerceptionFrame(
+        image_path=str(checked_img),
+        som_image_path="/tmp/dummy_som.jpg",
+        width=720,
+        height=1592,
+        elements=[
+            UIElement(1, "讨论", (326, 201, 394, 236), (360, 218), (500, 137), source="ocr"),
+            UIElement(2, "发布", (593, 199, 655, 231), (624, 215), (867, 135), source="ocr"),
+            UIElement(3, "分享你的看法吧~", (30, 287, 273, 319), (151, 303), (210, 190), source="ocr"),
+            UIElement(4, "v 同步到动态", (30, 902, 197, 935), (113, 918), (157, 577), source="ocr"),
+        ],
+        full_ocr_text="讨论\n发布\n分享你的看法吧~\nv 同步到动态",
+    )
+    st = {"cmb_comment_typed": False, "cmb_comment_sync_unchecked": False, "cmb_comment_published": False}
+    d1, s1 = detect_cmb_l0_decision(f_sync_checked, [], st)
+    assert s1 == "l0_cmb_comment_type" and d1.action == "input_text"
+
+    d2, s2 = detect_cmb_l0_decision(f_sync_checked, [], st)
+    assert s2 == "l0_cmb_comment_uncheck_sync" and d2.action == "tap_norm"
+    assert d2.norm_xy is not None and 45 <= d2.norm_xy[0] <= 75 and abs(d2.norm_xy[1] - 577) <= 5
+
+    d3, s3 = detect_cmb_l0_decision(f_sync_checked, [], st)
+    assert s3 == "l0_cmb_comment_publish" and d3.action == "tap_id" and d3.target_id == 2
+
+    # 2. If '同步到动态' is already unchecked (hollow white box), skip tapping checkbox and publish directly!
+    unchecked_img = tmp_path / "unchecked.png"
+    im_unchecked = Image.new("RGB", (720, 1592), color=(255, 255, 255))
+    d_un = ImageDraw.Draw(im_unchecked)
+    d_un.rectangle([29, 903, 58, 932], outline=(180, 180, 180), width=1)
+    im_unchecked.save(unchecked_img)
+
+    f_sync_unchecked = PerceptionFrame(
+        image_path=str(unchecked_img),
+        som_image_path="/tmp/dummy_som.jpg",
+        width=720,
+        height=1592,
+        elements=f_sync_checked.elements,
+        full_ocr_text=f_sync_checked.full_ocr_text,
+    )
+    st_un = {"cmb_comment_typed": True, "cmb_comment_sync_unchecked": False, "cmb_comment_published": False}
+    d_pub_direct, s_pub_direct = detect_cmb_l0_decision(f_sync_unchecked, [], st_un)
+    assert s_pub_direct == "l0_cmb_comment_publish" and d_pub_direct.action == "tap_id" and d_pub_direct.target_id == 2
+
+    # 3. Article share icon adapts to 3-button nav bar (y=926) instead of hitting Android Back key (y=954+)
+    f_3btn_article = PerceptionFrame(
+        image_path="/tmp/dummy.png",
+        som_image_path="/tmp/dummy_som.jpg",
+        width=720,
+        height=1592,
+        elements=[
+            UIElement(1, "说说你的当前感想~", (118, 1460, 326, 1488), (222, 1474), (308, 926), source="ocr"),
+            UIElement(2, "", (456, 1438, 538, 1510), (497, 1474), (690, 926), source="ui"),
+        ],
+        full_ocr_text="换基准，不等于换基金\n说说你的当前感想~",
+    )
+    st_share = {"cmb_share_opened": False, "cmb_share_clicked_homepage": False}
+    d_sh1, s_sh1 = detect_cmb_l0_decision(f_3btn_article, [], st_share)
+    assert s_sh1 == "l0_cmb_tap_share_icon" and d_sh1.action == "tap_norm"
+    assert d_sh1.norm_xy == [690, 926]
+
+    # 4. Article share icon adapts to gesture-nav phone (y=973, OCR-only)
+    f_gesture_article = PerceptionFrame(
+        image_path="/tmp/dummy.png",
+        som_image_path="/tmp/dummy_som.jpg",
+        width=720,
+        height=1583,
+        elements=[
+            UIElement(1, "说说你的当前感想~", (117, 1528, 347, 1553), (232, 1540), (322, 973), source="ocr"),
+        ],
+        full_ocr_text="热点直击\n说说你的当前感想~",
+    )
+    st_share2 = {"cmb_share_opened": False, "cmb_share_clicked_homepage": False}
+    d_sh2, s_sh2 = detect_cmb_l0_decision(f_gesture_article, [], st_share2)
+    assert s_sh2 == "l0_cmb_tap_share_icon" and d_sh2.action == "tap_norm"
+    assert d_sh2.norm_xy == [690, 973]

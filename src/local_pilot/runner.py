@@ -73,7 +73,7 @@ _CMB_TEXT_DRAW_HINTS = (
     "立即抽红包",
     "开始翻牌",
 )
-_CMB_COMMENT_TEXT = "Good luck and follow this fund market update."
+_CMB_COMMENT_TEXT = "Following this fund closely and staying disciplined with long-term diversified allocation through market cycles."
 
 
 def _cmb_has_pending_task(frame: PerceptionFrame, ocr_full: str) -> bool:
@@ -90,6 +90,96 @@ def _cmb_has_pending_task(frame: PerceptionFrame, ocr_full: str) -> bool:
         if len(txt) <= 6 and any(txt.startswith(p) for p in ("去完成", "去关注", "去浏览", "去分享", "去访问", "去评论", "去留言", "去讨论", "去加自选", "点我聊聊")):
             return True
     return False
+
+
+def _cmb_find_sync_checkbox(frame: PerceptionFrame) -> Optional[tuple[int, int, bool]]:
+    """Locate the '同步到动态' checkbox on CMB discussion composer and check if it is currently checked.
+
+    Returns (norm_x, norm_y, is_checked), or None if '同步到动态' is not present.
+    """
+    el_sync = next(
+        (e for e in frame.elements if e.source == "ocr" and "同步到动态" in (e.text or "")),
+        None,
+    ) or next((e for e in frame.elements if "同步到动态" in (e.text or "")), None)
+    if el_sync is None:
+        return None
+
+    # Prefer a dedicated small UI/accessibility checkbox node on the same row to the left
+    cb_ui = next(
+        (
+            e
+            for e in frame.elements
+            if e.source != "ocr"
+            and abs(e.center_norm[1] - el_sync.center_norm[1]) <= 25
+            and 15 <= e.center_norm[0] <= 120
+            and (e.bbox_px[2] - e.bbox_px[0]) <= max(24, int(round(frame.width * 0.14)))
+        ),
+        None,
+    )
+    if cb_ui is not None:
+        cb_x_px, cb_y_px = cb_ui.center_px
+        cb_norm_x, cb_norm_y = cb_ui.center_norm
+    else:
+        row_h = max(16, el_sync.bbox_px[3] - el_sync.bbox_px[1])
+        if el_sync.bbox_px[0] <= frame.width * 0.08:
+            # OCR merged checkbox glyph into text (e.g. 'v 同步到动态' or '区 同步到动态')
+            cb_x_px = el_sync.bbox_px[0] + max(10, int(round(row_h * 0.5)))
+        else:
+            # Text-only box starting to the right of the checkbox square
+            cb_x_px = max(16, el_sync.bbox_px[0] - max(16, int(round(frame.width * 0.045))))
+        cb_y_px = el_sync.center_px[1]
+        cb_norm_x = max(15, min(200, int(round(cb_x_px * 1000.0 / max(1, frame.width)))))
+        cb_norm_y = el_sync.center_norm[1]
+
+    # Pixel check: filled checked box has ~75-90% dark pixels; hollow unchecked box has <18%
+    is_checked = True
+    img_p = Path(frame.image_path) if frame.image_path else None
+    if img_p is not None and img_p.exists():
+        try:
+            from PIL import Image
+
+            with Image.open(img_p) as im:
+                gray = im.convert("L")
+                sx = gray.width / float(max(1, frame.width))
+                sy = gray.height / float(max(1, frame.height))
+                gx = int(round(cb_x_px * sx))
+                gy = int(round(cb_y_px * sy))
+                r = max(6, int(round(gray.width * 0.015)))
+                x1 = max(0, gx - r)
+                y1 = max(0, gy - r)
+                x2 = min(gray.width, gx + r)
+                y2 = min(gray.height, gy + r)
+                if x2 > x1 and y2 > y1:
+                    crop = gray.crop((x1, y1, x2, y2))
+                    pix = crop.tobytes()
+                    dark_ratio = sum(1 for v in pix if v < 180) / float(max(1, len(pix)))
+                    is_checked = dark_ratio >= 0.25
+        except Exception:
+            is_checked = True
+
+    return cb_norm_x, cb_norm_y, is_checked
+
+
+def _cmb_find_article_share_xy(frame: PerceptionFrame) -> list[int]:
+    """Locate the bottom-bar Share icon on CMB article pages, adapting to 3-button vs gesture nav bars."""
+    el_feel = next((e for e in frame.elements if "说说你的当前感想" in (e.text or "")), None)
+    row_y = el_feel.center_norm[1] if el_feel is not None else 954
+
+    # Prefer the exact accessibility container box at the share icon column (~x=690) on the same row
+    share_ui = next(
+        (
+            e
+            for e in frame.elements
+            if e.source != "ocr"
+            and 635 <= e.center_norm[0] <= 745
+            and abs(e.center_norm[1] - row_y) <= 35
+            and (e.bbox_px[2] - e.bbox_px[0]) <= max(40, int(round(frame.width * 0.22)))
+        ),
+        None,
+    )
+    if share_ui is not None:
+        return [share_ui.center_norm[0], share_ui.center_norm[1]]
+    return [690, row_y]
 
 
 def _cmb_find_text_draw_button(frame: PerceptionFrame):
@@ -371,6 +461,22 @@ def detect_cmb_l0_decision(
         and "发布" in ocr_full
         and ("讨论" in ocr_full or "添加话题" in ocr_full or "同步到动态" in ocr_full or "分享你的看法" in ocr_full)
     ):
+        # Uncheck '同步到动态' before publishing so comments don't spam the user's feed
+        if "同步到动态" in ocr_full and not state.get("cmb_comment_sync_unchecked"):
+            state["cmb_comment_sync_unchecked"] = True
+            cb = _cmb_find_sync_checkbox(frame)
+            if cb is not None and cb[2]:
+                return (
+                    StepDecision(
+                        domain="cmb",
+                        page_state="cmb_discussion_uncheck_sync",
+                        action="tap_norm",
+                        norm_xy=[cb[0], cb[1]],
+                        confidence=1.0,
+                        reason="L0 评论闭环：取消勾选「同步到动态」，避免刷屏个人动态",
+                    ),
+                    "l0_cmb_comment_uncheck_sync",
+                )
         el_pub = next(
             (e for e in frame.elements if e.text.strip() == "发布" and e.center_norm[1] < 220),
             None,
@@ -395,6 +501,7 @@ def detect_cmb_l0_decision(
         and not any(k in ocr_full for k in ("完成任务抽", "完成下方任务", "完成以下任务", "抽至高", "参与记录", "领取记录", "活动规则"))
     ):
         state["cmb_comment_typed"] = False
+        state["cmb_comment_sync_unchecked"] = False
         state["cmb_comment_published"] = False
         state["cmb_egg_tapped"] = False
         state["cmb_scroll_top_tries"] = 0
@@ -471,14 +578,15 @@ def detect_cmb_l0_decision(
         and not is_share_sheet
     ):
         state["cmb_share_opened"] = True
+        share_xy = _cmb_find_article_share_xy(frame)
         return (
             StepDecision(
                 domain="cmb",
                 page_state="cmb_article_share",
                 action="tap_norm",
-                norm_xy=[695, 954],
+                norm_xy=share_xy,
                 confidence=1.0,
-                reason="L0 分享闭环：在招行文章页点击底栏分享图标",
+                reason=f"L0 分享闭环：自适应底栏高度点击招行文章页分享图标 {share_xy}",
             ),
             "l0_cmb_tap_share_icon",
         )
@@ -627,6 +735,7 @@ def detect_cmb_l0_decision(
                 state["cmb_share_opened"] = False
                 state["cmb_share_clicked_homepage"] = False
                 state["cmb_comment_typed"] = False
+                state["cmb_comment_sync_unchecked"] = False
                 state["cmb_comment_published"] = False
                 state["cmb_egg_tapped"] = False
                 state["cmb_scroll_top_tries"] = 0
@@ -857,6 +966,7 @@ class LocalPilotRunner:
             "cmb_share_opened": False,
             "cmb_share_clicked_homepage": False,
             "cmb_comment_typed": False,
+            "cmb_comment_sync_unchecked": False,
             "cmb_comment_published": False,
             "cmb_scroll_top_tries": 0,
             "cmb_egg_tapped": False,

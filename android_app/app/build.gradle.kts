@@ -20,8 +20,8 @@ android {
         applicationId = "com.localpilot.cmb"
         minSdk = 30
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.2.2"
+        versionCode = 9
+        versionName = "1.2.6"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
     }
 
