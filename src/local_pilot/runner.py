@@ -39,6 +39,7 @@ _CMB_PENDING_BUTTON_EXACT = {
     "去完成",
     "去关注",
     "去浏览",
+    "去阅读",
     "去分享",
     "去访问",
     "去加自选",
@@ -53,8 +54,12 @@ _CMB_PENDING_BUTTON_EXACT = {
     "去参与",
     "去看看",
     "去发帖",
+    "去发表",
     "去打卡",
     "去预约",
+    "预约直播",
+    "去观看",
+    "去回看",
     "立即关注",
     "立即参与",
     "0/1",
@@ -74,6 +79,18 @@ _CMB_TEXT_DRAW_HINTS = (
     "开始翻牌",
 )
 _CMB_COMMENT_TEXT = "Following this fund closely and staying disciplined with long-term diversified allocation through market cycles."
+_CMB_COMMENT_PLACEHOLDERS = (
+    "分享你的看法",
+    "享你的看法",
+    "你的看法",
+    "看法吧",
+    "说说你的看法",
+    "说点什么",
+    "发表评论",
+    "写评论",
+    "留下你的",
+)
+_CMB_PENDING_SUFFIXES = ("分享", "阅读", "预约", "留言", "评论", "发帖", "发表", "讨论", "自选", "关注", "浏览", "访问", "观看", "回看", "打卡", "完成")
 
 
 def _cmb_has_pending_task(frame: PerceptionFrame, ocr_full: str) -> bool:
@@ -81,13 +98,15 @@ def _cmb_has_pending_task(frame: PerceptionFrame, ocr_full: str) -> bool:
         return True
     for el in frame.elements:
         txt = re.sub(r"[\s()（）【】\[\]<>《》·•①②③④⑤]+", "", el.text or "")
-        if not txt or "已完成" in txt or "已关注" in txt:
+        if not txt or "已完成" in txt or "已关注" in txt or "已预约" in txt or "已参与" in txt or "取消" in txt:
             continue
         if txt in _CMB_PENDING_BUTTON_EXACT:
             # Right-column task action button or explicit pending CTA
-            if el.center_norm[0] >= 500 or txt in ("点我聊聊", "去分享", "去关注", "去浏览", "去访问", "去评论", "去留言", "去完成"):
+            if el.center_norm[0] >= 500 or txt in ("点我聊聊", "去分享", "去关注", "去浏览", "去阅读", "去访问", "去评论", "去留言", "去发帖", "去预约", "去完成"):
                 return True
-        if len(txt) <= 6 and any(txt.startswith(p) for p in ("去完成", "去关注", "去浏览", "去分享", "去访问", "去评论", "去留言", "去讨论", "去加自选", "点我聊聊")):
+        if len(txt) <= 6 and any(txt.startswith(p) for p in ("去完成", "去关注", "去浏览", "去阅读", "去分享", "去访问", "去评论", "去留言", "去讨论", "去发帖", "去预约", "去观看", "去加自选", "点我聊聊")):
+            return True
+        if el.center_norm[0] >= 650 and not el.is_grayed_out and 2 <= len(txt) <= 4 and any(txt.endswith(s) for s in _CMB_PENDING_SUFFIXES):
             return True
     return False
 
@@ -249,6 +268,25 @@ def detect_cmb_l0_decision(
         )
     state["cmb_loading_waits"] = 0
 
+    # 0.4. Guard: exited all the way back to CMB main 5-tab home screen ('首页/社区/财富/生活/我的')
+    if (
+        "首页" in ocr_full
+        and "财富" in ocr_full
+        and "我的" in ocr_full
+        and ("社区" in ocr_full or "生活" in ocr_full)
+        and not any(k in ocr_full for k in ("完成任务", "活动规则", "抽奖", "抽福利", "抽红包", "去完成"))
+    ):
+        return (
+            StepDecision(
+                domain="cmb",
+                page_state="cmb_main_home",
+                action="skip_item",
+                confidence=1.0,
+                reason="L0 护栏：已退回招行主界面（首页/财富/我的），安全结束本条活动继续下一条",
+            ),
+            "l0_cmb_exited_to_home",
+        )
+
     # 0.5. Accidental CMB '猜走势' modal in fund discussion -> close immediately
     if "猜走势" in ocr_full and ("今日您觉得近期走势如何" in ocr_full or "请先预测并给出理由" in ocr_full):
         return (
@@ -273,6 +311,21 @@ def detect_cmb_l0_decision(
                 reason="L0 纠偏：误入空参与记录页，自动返回活动主页面完成抽奖",
             ),
             "l0_cmb_back_from_empty_history",
+        )
+
+    # 0.7. CMB watchlist capacity full toast ('TDJA038 - 满啦满啦！您的关注基金已到上限...') -> skip cleanly
+    if any(k in ocr_full for k in ("关注基金已到上限", "已到上限", "请先删减已关注基金", "满啦满啦")) and any(
+        k in ocr_full for k in ("关注基金", "自选", "删减")
+    ):
+        return (
+            StepDecision(
+                domain="cmb",
+                page_state="cmb_watchlist_full",
+                action="skip_item",
+                confidence=1.0,
+                reason="L0 护栏：招行自选基金数量已达上限（请先在招行App删减部分自选基金），跳过本条加自选活动",
+            ),
+            "l0_cmb_watchlist_full",
         )
 
     # 1. Inflate modal -> always pick '放弃膨胀' (never '我要膨胀红包')
@@ -436,30 +489,128 @@ def detect_cmb_l0_decision(
                 "l0_cmb_open_comment_box",
             )
 
-    # 8.5. CMB discussion / comment composer -> type ASCII comment, publish, then auto back
-    is_comment_composer = (
+    # 8.5. CMB discussion / post / article comment composer -> cursor-resilient type, focus/clip fallback, uncheck sync, publish, back
+    has_comment_placeholder = any(k in ocr_full for k in _CMB_COMMENT_PLACEHOLDERS)
+    is_full_composer = (
         "发布" in ocr_full
-        and ("讨论" in ocr_full or "评论" in ocr_full or "话题" in ocr_full)
-        and any(k in ocr_full for k in ("分享你的看法", "说说你的看法", "说点什么", "发表评论", "写评论"))
+        and (
+            "同步到动态" in ocr_full
+            or "添加话题" in ocr_full
+            or "添加圈子" in ocr_full
+            or (("讨论" in ocr_full or "评论" in ocr_full or "话题" in ocr_full) and has_comment_placeholder)
+        )
     )
-    if is_comment_composer and not state.get("cmb_comment_typed"):
-        state["cmb_comment_typed"] = True
+    is_inline_article_composer = (
+        ("发送" in ocr_full or "发布" in ocr_full)
+        and (has_comment_placeholder or (state.get("cmb_comment_typed") and not state.get("cmb_comment_published")))
+        and not any(k in ocr_full for k in ("完成任务", "完成指定任务", "完成下方任务", "完成以下任务", "活动规则", "微信好友", "分享海报"))
+    )
+    is_comment_composer = is_full_composer or is_inline_article_composer
+
+    if is_comment_composer and (has_comment_placeholder or not state.get("cmb_comment_typed")):
+        tries = int(state.get("cmb_comment_type_tries", 0))
+        if not state.get("cmb_comment_typed"):
+            state["cmb_comment_type_tries"] = tries + 1
+            state["cmb_comment_typed"] = True
+            return (
+                StepDecision(
+                    domain="cmb",
+                    page_state="cmb_discussion_input",
+                    action="input_text",
+                    input_text=_CMB_COMMENT_TEXT,
+                    confidence=1.0,
+                    reason="L0 评论/发帖闭环：写入 80+ 字合规观点（第 1 次尝试）",
+                ),
+                "l0_cmb_comment_type",
+            )
+        # Placeholder is STILL visible after previous input_text -> try IME clipboard suggestion chip first!
+        if not state.get("cmb_comment_clip_tapped"):
+            clip_prefixes = [
+                p
+                for p in (
+                    state.get("cmb_last_comment_prefix") or "",
+                    "已关注该基金",
+                    "一直在关注",
+                    "认真看了这只",
+                    "最近一直在",
+                    "已关注并加入",
+                )
+                if p
+            ]
+            el_clip = next(
+                (
+                    e
+                    for e in frame.elements
+                    if e.center_norm[1] >= 480 and any(p in (e.text or "") for p in clip_prefixes)
+                ),
+                None,
+            )
+            if el_clip is not None:
+                state["cmb_comment_clip_tapped"] = True
+                return (
+                    StepDecision(
+                        domain="cmb",
+                        page_state="cmb_discussion_input",
+                        action="tap_id",
+                        target_id=el_clip.id,
+                        confidence=1.0,
+                        reason=f"L0 评论/发帖闭环：点击输入法剪贴板候选 [{el_clip.id}] 一键粘贴合规观点",
+                    ),
+                    "l0_cmb_comment_tap_clip",
+                )
+        # Next, tap the placeholder box directly to force editor focus & bring up keyboard/clipboard chip
+        if not state.get("cmb_comment_focused"):
+            el_ph = next(
+                (e for e in frame.elements if any(k in (e.text or "") for k in _CMB_COMMENT_PLACEHOLDERS)),
+                None,
+            )
+            if el_ph is not None:
+                state["cmb_comment_focused"] = True
+                return (
+                    StepDecision(
+                        domain="cmb",
+                        page_state="cmb_discussion_input",
+                        action="tap_id",
+                        target_id=el_ph.id,
+                        confidence=1.0,
+                        reason=f"L0 评论/发帖闭环：点击输入框占位符 [{el_ph.id}] 激活焦点与输入法",
+                    ),
+                    "l0_cmb_comment_focus",
+                )
+        if tries < 2:
+            state["cmb_comment_type_tries"] = tries + 1
+            return (
+                StepDecision(
+                    domain="cmb",
+                    page_state="cmb_discussion_input",
+                    action="input_text",
+                    input_text=_CMB_COMMENT_TEXT,
+                    confidence=1.0,
+                    reason=f"L0 评论/发帖闭环：聚焦后重试写入合规观点（第 {tries + 1} 次尝试）",
+                ),
+                "l0_cmb_comment_type",
+            )
+        # Input failed after focus + retry -> exit composer cleanly instead of stalling on disabled '发布'
+        state["cmb_comment_typed"] = False
+        state["cmb_comment_type_tries"] = 0
+        state["cmb_comment_focused"] = False
+        state["cmb_comment_clip_tapped"] = False
+        state["cmb_comment_sync_unchecked"] = False
+        state["cmb_comment_published"] = False
         return (
             StepDecision(
                 domain="cmb",
-                page_state="cmb_discussion_input",
-                action="input_text",
-                input_text=_CMB_COMMENT_TEXT,
-                confidence=1.0,
-                reason="L0 评论闭环：在招行讨论发布页输入合规英文观点（不切输入法）",
+                page_state="cmb_discussion_input_failed",
+                action="back",
+                confidence=0.95,
+                reason="L0 评论/发帖闭环：输入框聚焦重试后仍未写入成功，退出编辑页防死循环",
             ),
-            "l0_cmb_comment_type",
+            "l0_cmb_comment_input_abort",
         )
     if (
-        state.get("cmb_comment_typed")
+        is_comment_composer
+        and not has_comment_placeholder
         and not state.get("cmb_comment_published")
-        and "发布" in ocr_full
-        and ("讨论" in ocr_full or "添加话题" in ocr_full or "同步到动态" in ocr_full or "分享你的看法" in ocr_full)
     ):
         # Uncheck '同步到动态' before publishing so comments don't spam the user's feed
         if "同步到动态" in ocr_full and not state.get("cmb_comment_sync_unchecked"):
@@ -477,10 +628,11 @@ def detect_cmb_l0_decision(
                     ),
                     "l0_cmb_comment_uncheck_sync",
                 )
-        el_pub = next(
-            (e for e in frame.elements if e.text.strip() == "发布" and e.center_norm[1] < 220),
-            None,
-        ) or next((e for e in frame.elements if e.text.strip() == "发布"), None)
+        el_pub = (
+            next((e for e in frame.elements if e.text.strip() in ("发布", "发送") and e.center_norm[1] < 220), None)
+            or next((e for e in frame.elements if e.text.strip() in ("发布", "发送") and e.center_norm[0] >= 700), None)
+            or next((e for e in frame.elements if e.text.strip() in ("发布", "发送")), None)
+        )
         if el_pub is not None:
             state["cmb_comment_published"] = True
             return (
@@ -490,19 +642,24 @@ def detect_cmb_l0_decision(
                     action="tap_id",
                     target_id=el_pub.id,
                     confidence=1.0,
-                    reason="L0 评论闭环：已填写留言内容，点击右上角发布按钮",
+                    reason=f"L0 评论/发帖闭环：已确认写入正文，点击 [{el_pub.id}] {el_pub.text.strip()}",
                 ),
                 "l0_cmb_comment_publish",
             )
     if (
         state.get("cmb_comment_published")
+        and not is_full_composer
         and "添加话题" not in ocr_full
         and "同步到动态" not in ocr_full
-        and not any(k in ocr_full for k in ("完成任务抽", "完成下方任务", "完成以下任务", "抽至高", "参与记录", "领取记录", "活动规则"))
+        and not any(k in ocr_full for k in ("完成任务", "完成指定任务", "完成下方任务", "完成以下任务", "参与抽奖", "抽至高", "参与记录", "领取记录", "活动规则"))
     ):
         state["cmb_comment_typed"] = False
+        state["cmb_comment_type_tries"] = 0
+        state["cmb_comment_focused"] = False
+        state["cmb_comment_clip_tapped"] = False
         state["cmb_comment_sync_unchecked"] = False
         state["cmb_comment_published"] = False
+        state["cmb_active_task_kind"] = ""
         state["cmb_egg_tapped"] = False
         state["cmb_scroll_top_tries"] = 0
         return (
@@ -511,9 +668,73 @@ def detect_cmb_l0_decision(
                 page_state="cmb_discussion_submitted",
                 action="back",
                 confidence=1.0,
-                reason="L0 评论闭环：讨论留言已发布，自动返回招行活动页",
+                reason="L0 评论/发帖闭环：内容已发布，自动返回招行活动页",
             ),
             "l0_cmb_comment_back",
+        )
+
+    # 8.7. CMB livestream reservation / watch / replay subpage closed loop ('去预约' / '预约直播')
+    is_live_subpage = (
+        not is_share_sheet
+        and not any(k in ocr_full for k in ("活动规则", "完成任务抽", "完成下方任务", "完成以下任务", "做任务抽", "最新净值", "业绩走势", "购买费率"))
+        and (
+            state.get("cmb_active_task_kind") == "livestream"
+            or any(k in ocr_full for k in ("立即预约", "预约直播", "已预约", "预约成功", "开播提醒", "直播预告", "直播回放"))
+        )
+        and any(k in ocr_full for k in ("直播", "预约", "开播", "回放", "观看", "热度"))
+    )
+    if is_live_subpage:
+        already_reserved = any(k in ocr_full for k in ("已预约", "预约成功", "取消预约"))
+        if not already_reserved and not state.get("cmb_live_reserved"):
+            el_res = next(
+                (
+                    e
+                    for e in frame.elements
+                    if not e.is_grayed_out
+                    and re.sub(r"[\s()（）【】\[\]]+", "", e.text or "")
+                    in ("预约", "立即预约", "预约直播", "一键预约", "预约提醒", "免费预约", "预约观看")
+                ),
+                None,
+            )
+            if el_res is not None:
+                state["cmb_live_reserved"] = True
+                return (
+                    StepDecision(
+                        domain="cmb",
+                        page_state="cmb_livestream_reserve",
+                        action="tap_id",
+                        target_id=el_res.id,
+                        confidence=1.0,
+                        reason=f"L0 直播预约闭环：点击 [{el_res.id}] {el_res.text} 完成预约直播",
+                    ),
+                    "l0_cmb_live_reserve",
+                )
+        if not already_reserved and not state.get("cmb_live_reserved") and not state.get("cmb_live_waited"):
+            state["cmb_live_waited"] = True
+            return (
+                StepDecision(
+                    domain="cmb",
+                    page_state="cmb_livestream_watch",
+                    action="wait",
+                    confidence=1.0,
+                    reason="L0 直播观看闭环：在直播/回放页短暂停留完成观看任务",
+                ),
+                "l0_cmb_live_wait",
+            )
+        state["cmb_live_reserved"] = False
+        state["cmb_live_waited"] = False
+        state["cmb_active_task_kind"] = ""
+        state["cmb_egg_tapped"] = False
+        state["cmb_scroll_top_tries"] = 0
+        return (
+            StepDecision(
+                domain="cmb",
+                page_state="cmb_livestream_done",
+                action="back",
+                confidence=1.0,
+                reason="L0 直播闭环：预约/观看完成，自动返回招行活动页",
+            ),
+            "l0_cmb_live_back",
         )
 
     # 8.8. CMB in-app fund short-video subpage -> tap '分享' if present (covers BOTH 分享热点视频 & 浏览视频!), else wait then back
@@ -570,26 +791,65 @@ def detect_cmb_l0_decision(
             "l0_cmb_video_back",
         )
 
-    # 9. Just entered CMB article page -> tap bottom share icon (covers both share & visit tasks)
-    if (
-        "说说你的当前感想" in ocr_full
-        and not state.get("cmb_share_opened")
-        and not state.get("cmb_share_clicked_homepage")
-        and not is_share_sheet
-    ):
-        state["cmb_share_opened"] = True
-        share_xy = _cmb_find_article_share_xy(frame)
-        return (
-            StepDecision(
-                domain="cmb",
-                page_state="cmb_article_share",
-                action="tap_norm",
-                norm_xy=share_xy,
-                confidence=1.0,
-                reason=f"L0 分享闭环：自适应底栏高度点击招行文章页分享图标 {share_xy}",
-            ),
-            "l0_cmb_tap_share_icon",
-        )
+    # 9. Entered CMB article page ('说说你的当前感想') -> branch accurately by active task kind!
+    if "说说你的当前感想" in ocr_full and not is_share_sheet:
+        active_kind = state.get("cmb_active_task_kind", "")
+        if active_kind == "comment" and not state.get("cmb_comment_published"):
+            el_feel = next((e for e in frame.elements if "说说你的当前感想" in (e.text or "")), None)
+            if el_feel is not None:
+                return (
+                    StepDecision(
+                        domain="cmb",
+                        page_state="cmb_article_comment",
+                        action="tap_id",
+                        target_id=el_feel.id,
+                        confidence=1.0,
+                        reason="L0 文章评论闭环：点击底栏「说说你的当前感想」打开评论输入框",
+                    ),
+                    "l0_cmb_article_open_comment",
+                )
+        elif active_kind == "visit":
+            if not state.get("cmb_article_visited"):
+                state["cmb_article_visited"] = True
+                return (
+                    StepDecision(
+                        domain="cmb",
+                        page_state="cmb_article_visit",
+                        action="swipe",
+                        swipe_dir="up",
+                        confidence=1.0,
+                        reason="L0 阅读闭环：在指定文章页轻微上滑完成阅读浏览",
+                    ),
+                    "l0_cmb_article_visit_scroll",
+                )
+            state["cmb_article_visited"] = False
+            state["cmb_active_task_kind"] = ""
+            state["cmb_egg_tapped"] = False
+            state["cmb_scroll_top_tries"] = 0
+            return (
+                StepDecision(
+                    domain="cmb",
+                    page_state="cmb_article_visit",
+                    action="back",
+                    confidence=1.0,
+                    reason="L0 阅读闭环：文章阅读完成，自动返回招行活动页",
+                ),
+                "l0_cmb_article_visit_back",
+            )
+        elif not state.get("cmb_share_opened") and not state.get("cmb_share_clicked_homepage"):
+            state["cmb_share_opened"] = True
+            share_xy = _cmb_find_article_share_xy(frame)
+            return (
+                StepDecision(
+                    domain="cmb",
+                    page_state="cmb_article_share",
+                    action="tap_norm",
+                    norm_xy=share_xy,
+                    confidence=1.0,
+                    reason=f"L0 分享闭环：自适应底栏高度点击招行文章页分享图标 {share_xy}",
+                ),
+                "l0_cmb_tap_share_icon",
+            )
 
     # 9.2. CMB fund detail page -> deterministic zero-token '加自选' / '自选' (or re-toggle '取消自选')
     is_fund_detail = (
@@ -702,7 +962,23 @@ def detect_cmb_l0_decision(
 
     # 9.8. CMB activity page -> deterministic zero-token tap on right-column pending task button!
     is_activity_page = (
-        any(k in ocr_full for k in ("完成任务抽", "完成下方任务", "完成以下任务", "完成任务参与", "做任务抽", "瓜分", "基金有风险", "参与记录", "领取记录", "抽至高", "活动规则"))
+        any(
+            k in ocr_full
+            for k in (
+                "完成任务",
+                "完成指定任务",
+                "完成下方任务",
+                "完成以下任务",
+                "做任务抽",
+                "参与抽奖",
+                "瓜分",
+                "基金有风险",
+                "参与记录",
+                "领取记录",
+                "抽至高",
+                "活动规则",
+            )
+        )
         or ("参与" in ocr_full and "记录" in ocr_full)
     )
     is_subpage = any(k in ocr_full for k in ("最新净值", "业绩走势", "购买费率", "说说你的当前感想", "分享海报", "添加话题", "同步到动态", "我也来说两句"))
@@ -710,14 +986,15 @@ def detect_cmb_l0_decision(
 
     if is_activity_page and not is_subpage and not has_terminal:
         priority_groups = (
-            ("去关注", "立即关注"),
-            ("加自选", "去加自选", "去添加"),
-            ("去浏览", "去访问", "去看看"),
-            ("去分享",),
-            ("去留言", "去评论", "去讨论", "去聊聊", "点我聊聊"),
-            ("去完成", "去打卡"),
+            ("follow", ("去关注", "立即关注"), ("关注",)),
+            ("watchlist", ("加自选", "去加自选", "去添加"), ("自选",)),
+            ("visit", ("去阅读", "去浏览", "去访问", "去看看"), ("阅读", "浏览", "访问")),
+            ("livestream", ("去预约", "预约直播", "去观看", "去回看"), ("预约", "观看", "回看")),
+            ("share", ("去分享",), ("分享",)),
+            ("comment", ("去留言", "去评论", "去讨论", "去发帖", "去发表", "去聊聊", "点我聊聊"), ("留言", "评论", "发帖", "发表", "讨论")),
+            ("generic", ("去完成", "去打卡"), ("打卡", "完成")),
         )
-        for grp in priority_groups:
+        for kind, exact_grp, fuzzy_suffixes in priority_groups:
             cand = next(
                 (
                     e
@@ -725,16 +1002,38 @@ def detect_cmb_l0_decision(
                     if not e.is_grayed_out
                     and e.center_norm[0] >= 650
                     and e.center_norm[1] >= 120
-                    and re.sub(r"[\s()（）【】\[\]<>《》·•]+", "", e.text or "") in grp
+                    and re.sub(r"[\s()（）【】\[\]<>《》·•]+", "", e.text or "") in exact_grp
+                ),
+                None,
+            ) or next(
+                (
+                    e
+                    for e in frame.elements
+                    if not e.is_grayed_out
+                    and e.center_norm[0] >= 650
+                    and e.center_norm[1] >= 120
+                    and (
+                        lambda t: 2 <= len(t) <= 4
+                        and "已" not in t
+                        and "取消" not in t
+                        and any(t.endswith(s) for s in fuzzy_suffixes)
+                    )(re.sub(r"[\s()（）【】\[\]<>《》·•]+", "", e.text or ""))
                 ),
                 None,
             )
             if cand is not None:
-                # Reset per-subpage flags before entering the task subpage
+                # Reset per-subpage flags and record exact task intent before entering subpage
+                state["cmb_active_task_kind"] = kind
                 state["cmb_fund_watchlist_tapped"] = False
                 state["cmb_share_opened"] = False
                 state["cmb_share_clicked_homepage"] = False
+                state["cmb_article_visited"] = False
+                state["cmb_live_reserved"] = False
+                state["cmb_live_waited"] = False
                 state["cmb_comment_typed"] = False
+                state["cmb_comment_type_tries"] = 0
+                state["cmb_comment_focused"] = False
+                state["cmb_comment_clip_tapped"] = False
                 state["cmb_comment_sync_unchecked"] = False
                 state["cmb_comment_published"] = False
                 state["cmb_egg_tapped"] = False
@@ -746,7 +1045,7 @@ def detect_cmb_l0_decision(
                         action="tap_id",
                         target_id=cand.id,
                         confidence=1.0,
-                        reason=f"L0 任务直击：精准点击右侧未完成任务按钮 [{cand.id}] {cand.text}",
+                        reason=f"L0 任务直击({kind})：精准点击右侧未完成任务按钮 [{cand.id}] {cand.text}",
                     ),
                     "l0_cmb_tap_pending_task",
                 )

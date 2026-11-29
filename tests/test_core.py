@@ -404,7 +404,7 @@ def test_cmb_l0_reward_share_and_golden_egg():
     dec6, src6 = detect_cmb_l0_decision(f_bottom_done, [], st_bot)
     assert src6 == "l0_cmb_scroll_to_draw" and dec6.action == "swipe" and dec6.swipe_dir == "down"
 
-    # 6. Discussion composer -> type ASCII -> publish -> auto back
+    # 6. Discussion composer -> type -> (placeholder disappears) -> publish -> auto back
     st_cmt = {"cmb_comment_typed": False, "cmb_comment_published": False}
     f_composer = _make_dummy_frame(
         [
@@ -414,9 +414,17 @@ def test_cmb_l0_reward_share_and_golden_egg():
             UIElement(4, "添加话题", (60, 1400, 260, 1460), (160, 1430), (148, 595)),
         ]
     )
+    f_composer_typed = _make_dummy_frame(
+        [
+            UIElement(1, "讨论", (460, 140, 620, 200), (540, 170), (500, 70)),
+            UIElement(2, "发布", (860, 140, 990, 200), (925, 170), (856, 70)),
+            UIElement(3, "已关注该基金并认真阅读了产品介绍，坚持理性定投！", (60, 300, 860, 380), (460, 340), (426, 141)),
+            UIElement(4, "添加话题", (60, 1400, 260, 1460), (160, 1430), (148, 595)),
+        ]
+    )
     d_type, s_type = detect_cmb_l0_decision(f_composer, [], st_cmt)
     assert s_type == "l0_cmb_comment_type" and d_type.action == "input_text" and d_type.input_text
-    d_pub, s_pub = detect_cmb_l0_decision(f_composer, [], st_cmt)
+    d_pub, s_pub = detect_cmb_l0_decision(f_composer_typed, [], st_cmt)
     assert s_pub == "l0_cmb_comment_publish" and d_pub.action == "tap_id" and d_pub.target_id == 2
     f_after_pub = _make_dummy_frame([UIElement(1, "银华中证创新药讨论区", (100, 200, 700, 260), (400, 230), (370, 95))])
     d_back, s_back = detect_cmb_l0_decision(f_after_pub, [], st_cmt)
@@ -445,15 +453,28 @@ def test_cmb_l0_uncheck_sync_to_feed_and_adaptive_share_bar(tmp_path):
         ],
         full_ocr_text="讨论\n发布\n分享你的看法吧~\nv 同步到动态",
     )
+    f_sync_checked_typed = PerceptionFrame(
+        image_path=str(checked_img),
+        som_image_path="/tmp/dummy_som.jpg",
+        width=720,
+        height=1592,
+        elements=[
+            UIElement(1, "讨论", (326, 201, 394, 236), (360, 218), (500, 137), source="ocr"),
+            UIElement(2, "发布", (593, 199, 655, 231), (624, 215), (867, 135), source="ocr"),
+            UIElement(3, "已关注该基金并认真阅读了产品介绍，坚持理性配置！", (30, 287, 650, 340), (340, 313), (472, 196), source="ocr"),
+            UIElement(4, "v 同步到动态", (30, 902, 197, 935), (113, 918), (157, 577), source="ocr"),
+        ],
+        full_ocr_text="讨论\n发布\n已关注该基金并认真阅读了产品介绍，坚持理性配置！\nv 同步到动态",
+    )
     st = {"cmb_comment_typed": False, "cmb_comment_sync_unchecked": False, "cmb_comment_published": False}
     d1, s1 = detect_cmb_l0_decision(f_sync_checked, [], st)
     assert s1 == "l0_cmb_comment_type" and d1.action == "input_text"
 
-    d2, s2 = detect_cmb_l0_decision(f_sync_checked, [], st)
+    d2, s2 = detect_cmb_l0_decision(f_sync_checked_typed, [], st)
     assert s2 == "l0_cmb_comment_uncheck_sync" and d2.action == "tap_norm"
     assert d2.norm_xy is not None and 45 <= d2.norm_xy[0] <= 75 and abs(d2.norm_xy[1] - 577) <= 5
 
-    d3, s3 = detect_cmb_l0_decision(f_sync_checked, [], st)
+    d3, s3 = detect_cmb_l0_decision(f_sync_checked_typed, [], st)
     assert s3 == "l0_cmb_comment_publish" and d3.action == "tap_id" and d3.target_id == 2
 
     # 2. If '同步到动态' is already unchecked (hollow white box), skip tapping checkbox and publish directly!
@@ -468,8 +489,8 @@ def test_cmb_l0_uncheck_sync_to_feed_and_adaptive_share_bar(tmp_path):
         som_image_path="/tmp/dummy_som.jpg",
         width=720,
         height=1592,
-        elements=f_sync_checked.elements,
-        full_ocr_text=f_sync_checked.full_ocr_text,
+        elements=f_sync_checked_typed.elements,
+        full_ocr_text=f_sync_checked_typed.full_ocr_text,
     )
     st_un = {"cmb_comment_typed": True, "cmb_comment_sync_unchecked": False, "cmb_comment_published": False}
     d_pub_direct, s_pub_direct = detect_cmb_l0_decision(f_sync_unchecked, [], st_un)
@@ -507,3 +528,156 @@ def test_cmb_l0_uncheck_sync_to_feed_and_adaptive_share_bar(tmp_path):
     d_sh2, s_sh2 = detect_cmb_l0_decision(f_gesture_article, [], st_share2)
     assert s_sh2 == "l0_cmb_tap_share_icon" and d_sh2.action == "tap_norm"
     assert d_sh2.norm_xy == [690, 973]
+
+
+def test_cmb_l0_article_comment_cursor_placeholder_livestream_read_and_home_guard():
+    # 1. '去评论' records comment intent -> on article page taps '说说你的当前感想' instead of Share!
+    st = {}
+    f_act_comment = _make_dummy_frame(
+        [
+            UIElement(1, "完成任务抽福利", (60, 400, 480, 460), (270, 430), (250, 180)),
+            UIElement(2, "评论指定文章≥10字", (60, 620, 500, 680), (280, 650), (260, 270)),
+            UIElement(3, "去评论", (780, 620, 960, 680), (870, 650), (805, 270)),
+        ]
+    )
+    d1, s1 = detect_cmb_l0_decision(f_act_comment, [], st)
+    assert s1 == "l0_cmb_tap_pending_task" and d1.target_id == 3
+    assert st["cmb_active_task_kind"] == "comment"
+
+    f_article = _make_dummy_frame(
+        [
+            UIElement(1, "叮！11月福利已上新", (80, 300, 600, 360), (340, 330), (315, 138)),
+            UIElement(2, "说说你的当前感想~", (140, 2200, 520, 2280), (330, 2240), (305, 933)),
+        ]
+    )
+    d2, s2 = detect_cmb_l0_decision(f_article, [], st)
+    assert s2 == "l0_cmb_article_open_comment" and d2.action == "tap_id" and d2.target_id == 2
+
+    # 2. Cursor clips '分' -> OCR reads '享你的看法吧…' -> input_text -> focus placeholder -> tap IME clipboard chip -> publish!
+    f_cursor_clipped = _make_dummy_frame(
+        [
+            UIElement(1, "讨论", (460, 260, 600, 320), (530, 290), (490, 120)),
+            UIElement(2, "发布", (840, 260, 980, 320), (910, 290), (842, 120)),
+            UIElement(3, "享你的看法吧…", (80, 420, 460, 480), (270, 450), (250, 188)),
+            UIElement(4, "同步到动态", (120, 1200, 360, 1260), (240, 1230), (222, 512)),
+        ]
+    )
+    st_post = {}
+    d3, s3 = detect_cmb_l0_decision(f_cursor_clipped, [], st_post)
+    assert s3 == "l0_cmb_comment_type" and d3.action == "input_text"
+    # If placeholder STILL appears after 1st attempt, taps placeholder to focus editor & open keyboard
+    d4, s4 = detect_cmb_l0_decision(f_cursor_clipped, [], st_post)
+    assert s4 == "l0_cmb_comment_focus" and d4.action == "tap_id" and d4.target_id == 3
+    # If IME clipboard suggestion bar appears after focusing, taps it to paste!
+    f_with_clip = _make_dummy_frame(
+        [
+            UIElement(1, "讨论", (460, 260, 600, 320), (530, 290), (490, 120)),
+            UIElement(2, "发布", (840, 260, 980, 320), (910, 290), (842, 120)),
+            UIElement(3, "享你的看法吧…", (80, 420, 460, 480), (270, 450), (250, 188)),
+            UIElement(4, "同步到动态", (120, 1200, 360, 1260), (240, 1230), (222, 512)),
+            UIElement(5, "已关注该基金并认真阅读了产品介绍", (80, 1520, 820, 1580), (450, 1550), (416, 645)),
+        ]
+    )
+    d4b, s4b = detect_cmb_l0_decision(f_with_clip, [], st_post)
+    assert s4b == "l0_cmb_comment_tap_clip" and d4b.action == "tap_id" and d4b.target_id == 5
+    # If still empty after clipboard tap, retries input_text once more before aborting cleanly with back
+    d5, s5 = detect_cmb_l0_decision(f_cursor_clipped, [], st_post)
+    assert s5 == "l0_cmb_comment_type" and d5.action == "input_text"
+    d6, s6 = detect_cmb_l0_decision(f_cursor_clipped, [], st_post)
+    assert s6 == "l0_cmb_comment_input_abort" and d6.action == "back"
+
+    # 2b. Inline article comment composer (no 同步到动态/添加话题) -> type -> placeholder disappears -> taps 发送 -> back!
+    st_inline = {"cmb_active_task_kind": "comment"}
+    f_inline_empty = _make_dummy_frame(
+        [
+            UIElement(1, "发表评论", (80, 1300, 400, 1360), (240, 1330), (222, 554)),
+            UIElement(2, "发送", (860, 1300, 980, 1360), (920, 1330), (852, 554)),
+        ]
+    )
+    di1, si1 = detect_cmb_l0_decision(f_inline_empty, [], st_inline)
+    assert si1 == "l0_cmb_comment_type" and di1.action == "input_text"
+    f_inline_typed = _make_dummy_frame(
+        [
+            UIElement(1, "已关注该基金并认真阅读了产品介绍", (80, 1300, 760, 1360), (420, 1330), (388, 554)),
+            UIElement(2, "发送", (860, 1300, 980, 1360), (920, 1330), (852, 554)),
+        ]
+    )
+    di2, si2 = detect_cmb_l0_decision(f_inline_typed, [], st_inline)
+    assert si2 == "l0_cmb_comment_publish" and di2.action == "tap_id" and di2.target_id == 2
+    di3, si3 = detect_cmb_l0_decision(f_article, [], st_inline)
+    assert si3 == "l0_cmb_comment_back" and di3.action == "back"
+
+    # 2c. Watchlist full toast ('TDJA038 - 满啦满啦！您的关注基金已到上限...') -> immediate safe skip_item
+    f_wl_full = _make_dummy_frame(
+        [
+            UIElement(1, "TDJA038 - 满啦满啦！", (260, 1000, 760, 1060), (510, 1030), (472, 429)),
+            UIElement(2, "您的关注基金已到上限，如需添加请先删减已关注基金！", (260, 1070, 820, 1180), (540, 1125), (500, 468)),
+        ]
+    )
+    dwf, swf = detect_cmb_l0_decision(f_wl_full, [], {})
+    assert swf == "l0_cmb_watchlist_full" and dwf.action == "skip_item"
+
+    # 3. '去预约' livestream task -> taps '去预约' -> taps '立即预约' -> '已预约' backs out!
+    st_live = {}
+    f_live_act = _make_dummy_frame(
+        [
+            UIElement(1, "完成任务，参与抽奖", (60, 1800, 520, 1860), (290, 1830), (268, 762)),
+            UIElement(2, "预约/观看/回看精彩直播", (60, 1980, 520, 2040), (290, 2010), (268, 837)),
+            UIElement(3, "去预约", (800, 1980, 980, 2040), (890, 2010), (824, 837)),
+        ]
+    )
+    dl1, sl1 = detect_cmb_l0_decision(f_live_act, [], st_live)
+    assert sl1 == "l0_cmb_tap_pending_task" and dl1.target_id == 3 and st_live["cmb_active_task_kind"] == "livestream"
+
+    f_live_room = _make_dummy_frame(
+        [
+            UIElement(1, "定投聚财有招 直播预告", (100, 400, 760, 480), (430, 440), (398, 183)),
+            UIElement(2, "立即预约", (360, 1850, 720, 1940), (540, 1895), (500, 790)),
+        ]
+    )
+    dl2, sl2 = detect_cmb_l0_decision(f_live_room, [], st_live)
+    assert sl2 == "l0_cmb_live_reserve" and dl2.action == "tap_id" and dl2.target_id == 2
+
+    f_live_done = _make_dummy_frame(
+        [
+            UIElement(1, "定投聚财有招 直播预告", (100, 400, 760, 480), (430, 440), (398, 183)),
+            UIElement(2, "已预约", (360, 1850, 720, 1940), (540, 1895), (500, 790)),
+        ]
+    )
+    dl3, sl3 = detect_cmb_l0_decision(f_live_done, [], st_live)
+    assert sl3 == "l0_cmb_live_back" and dl3.action == "back"
+
+    # 4. '去阅读' & OCR-mangled '法分享' right-column buttons are recognized and tapped!
+    f_read = _make_dummy_frame(
+        [
+            UIElement(1, "完成任务抽福利", (60, 400, 480, 460), (270, 430), (250, 180)),
+            UIElement(2, "阅读指定文章", (60, 720, 440, 780), (250, 750), (231, 312)),
+            UIElement(3, "去阅读", (790, 720, 970, 780), (880, 750), (815, 312)),
+        ]
+    )
+    dr1, sr1 = detect_cmb_l0_decision(f_read, [], {})
+    assert sr1 == "l0_cmb_tap_pending_task" and dr1.target_id == 3
+
+    f_mangled_share = _make_dummy_frame(
+        [
+            UIElement(1, "完成任务抽福利", (60, 400, 480, 460), (270, 430), (250, 180)),
+            UIElement(2, "分享指定文章", (60, 720, 440, 780), (250, 750), (231, 312)),
+            UIElement(3, "法分享", (790, 720, 970, 780), (880, 750), (815, 312)),
+        ]
+    )
+    ds1, ss1 = detect_cmb_l0_decision(f_mangled_share, [], {})
+    assert ss1 == "l0_cmb_tap_pending_task" and ds1.target_id == 3
+
+    # 5. Exited back to CMB main 5-tab home screen -> immediate safe skip_item
+    f_home = _make_dummy_frame(
+        [
+            UIElement(1, "账户总览", (80, 600, 300, 660), (190, 630), (175, 262)),
+            UIElement(2, "首页", (60, 2280, 160, 2340), (110, 2310), (102, 962)),
+            UIElement(3, "社区", (260, 2280, 360, 2340), (310, 2310), (287, 962)),
+            UIElement(4, "财富", (480, 2280, 580, 2340), (530, 2310), (490, 962)),
+            UIElement(5, "生活", (700, 2280, 800, 2340), (750, 2310), (694, 962)),
+            UIElement(6, "我的", (920, 2280, 1020, 2340), (970, 2310), (898, 962)),
+        ]
+    )
+    dh, sh = detect_cmb_l0_decision(f_home, [], {})
+    assert sh == "l0_cmb_exited_to_home" and dh.action == "skip_item"

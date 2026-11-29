@@ -739,7 +739,9 @@ class HubEngine:
             # Android Accessibility ACTION_SET_TEXT natively supports Chinese text (satisfies >=10 Chinese char check!)
             if cmb_l0_dec is not None and cmb_l0_src == "l0_cmb_comment_type":
                 idx = abs(hash(f"{req.device_id}:{req.activity_id}:{req.step_idx}")) % len(ANDROID_CHINESE_COMMENTS)
-                cmb_l0_dec.input_text = ANDROID_CHINESE_COMMENTS[idx]
+                chosen_comment = ANDROID_CHINESE_COMMENTS[idx]
+                cmb_l0_dec.input_text = chosen_comment
+                sess.cmb_state["cmb_last_comment_prefix"] = chosen_comment[:6]
                 cmb_l0_dec.reason = "L0 评论闭环：通过手机无障碍直接写入自然中文观点（激活发布按钮）"
 
             step_prompt = 0
