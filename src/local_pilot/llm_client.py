@@ -267,6 +267,7 @@ class MiniMaxCodingPlanVLMClient:
         use_som_image: bool = True,
         force_thinking: Optional[bool] = None,
     ) -> InferenceResult:
+        import json
         import os
         import urllib.request
 
