@@ -49,7 +49,14 @@ DEFAULT_CMB_GOAL = (
     "严禁点击顶栏时钟「添加」；膨胀选放弃膨胀；登录/密码/支付/额度页立即 hard_stop；"
     "仅在确实已抢光/已参与/已结束时 skip_item，请先完成下方任务且未见活动规则时必须上滑。"
 )
-ANDROID_CHINESE_COMMENT = "已关注该基金，长期看好后续配置机会！"
+ANDROID_CHINESE_COMMENTS = (
+    "已关注该基金并认真阅读了产品介绍，结合当前市场轮动节奏，坚持理性看待短期波动，通过多元资产配置和长期分批定投来平滑风险，持续跟踪基本面变化与业绩表现，期待后续稳健表现！",
+    "一直在关注这个方向的中长期配置价值，平时更注重分散持仓和严格控制回撤，遇到市场回调时保持耐心分批观察，不盲目追涨杀跌，持续学习理财知识，期待后续行情逐步回暖带来好体验！",
+    "认真看了这只产品的运作思路和配置方向，觉得在当下震荡环境中做好股债平衡与长期规划非常重要，平时坚持用闲钱理性参与、定期复盘持仓结构，持续关注后续市场表现和投研动态！",
+    "最近一直在跟踪相关板块的估值变化和行业景气度，个人比较认同长期持有和分批定投的思路，减少频繁操作带来的情绪干扰，做好风险控制与资产搭配，期待接下来市场稳步向好发展！",
+    "已关注并加入自选方便后续跟踪，面对市场起伏还是要把心态放稳，结合自身风险承受能力合理规划资金比例，多看基本面数据和长期趋势，保持耐心慢慢积累，祝大家投资路上都顺顺利利！",
+)
+ANDROID_CHINESE_COMMENT = ANDROID_CHINESE_COMMENTS[0]
 
 
 def get_lan_ip() -> str:
@@ -322,6 +329,7 @@ class SessionState:
             "cmb_share_opened": False,
             "cmb_share_clicked_homepage": False,
             "cmb_comment_typed": False,
+            "cmb_comment_sync_unchecked": False,
             "cmb_comment_published": False,
             "cmb_scroll_top_tries": 0,
             "cmb_video_waited": False,
@@ -725,7 +733,8 @@ class HubEngine:
             )
             # Android Accessibility ACTION_SET_TEXT natively supports Chinese text (satisfies >=10 Chinese char check!)
             if cmb_l0_dec is not None and cmb_l0_src == "l0_cmb_comment_type":
-                cmb_l0_dec.input_text = ANDROID_CHINESE_COMMENT
+                idx = abs(hash(f"{req.device_id}:{req.activity_id}:{req.step_idx}")) % len(ANDROID_CHINESE_COMMENTS)
+                cmb_l0_dec.input_text = ANDROID_CHINESE_COMMENTS[idx]
                 cmb_l0_dec.reason = "L0 评论闭环：通过手机无障碍直接写入自然中文观点（激活发布按钮）"
 
             step_prompt = 0
@@ -895,6 +904,8 @@ class HubEngine:
             tap_px = [tx, ty]
             if source == "l0_cmb_tap_golden_egg" or decision.page_state == "cmb_draw_unlocked":
                 post_sleep_ms = 3600
+            elif source == "l0_cmb_comment_uncheck_sync":
+                post_sleep_ms = 800
         elif decision.action == "swipe":
             post_sleep_ms = 1100
         elif decision.action == "back":
@@ -1040,7 +1051,7 @@ def create_app(engine: Optional[HubEngine] = None) -> FastAPI:
         ) or "<tr><td colspan='4' class='muted'>暂无设备连接记录</td></tr>"
 
         apk_html = (
-            f'<a class="btn" href="/download/app.apk">下载安装 Android App v1.2 ({apk_size_mb:.1f} MB)</a>'
+            f'<a class="btn" href="/download/app.apk?v=1.2.6">下载安装 Android App v1.2.6 ({apk_size_mb:.1f} MB)</a>'
             if apk_ready
             else '<span class="muted">APK 尚未编译</span>'
         )
@@ -1164,22 +1175,26 @@ body{{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;ma
 code{{background:#f1f5f9;padding:2px 6px;border-radius:6px;font-size:13px}}
 </style></head><body>
 <div class="hero">
-  <h2>招行红包助手 v1.2.2</h2>
-  <p>仅支持 Android 11+ 安卓手机 · 已同步最新招行活动 {total_links} 条</p>
+  <h2>招行红包助手 v1.2.6</h2>
+  <p>免口令 · 打开即用 · 默认自动领全部 {total_links} 条最新招行活动（Android 11+）</p>
 </div>
 <div class="card">
-  <a class="btn" href="/download/app.apk">立即下载安装 APK ({apk_size_mb:.1f} MB)</a>
+  <a class="btn" href="/download/app.apk?v=1.2.6">立即下载安装 APK v1.2.6 ({apk_size_mb:.1f} MB)</a>
   <div class="tip">若在微信内打不开下载：点击右上角 <b>「···」</b> → 选择 <b>「在默认浏览器中打开」</b> 即可直接下载安装。</div>
 </div>
 <div class="card">
-  <h3 style="margin-top:0">4 步开始自动领红包</h3>
-  <div class="step"><span class="badge">1</span><b>安装并打开「招行红包助手」</b>，起一个自己的设备别名（比如你的名字）。</div>
-  <div class="step"><span class="badge">2</span><b>开启无障碍服务</b>：点 App 里的「去开启无障碍服务」→ 找到「已下载的应用」→ 打开「招行红包助手」。
+  <h3 style="margin-top:0">3 步直接开领（无需填写任何参数）</h3>
+  <div class="step"><span class="badge">1</span><b>下载安装并打开「招行红包助手」</b>，地址和默认领全部红包都已自动配好，什么都不用填。</div>
+  <div class="step"><span class="badge">2</span><b>开启无障碍服务</b>：点 App 里的「① 去开启无障碍服务」→ 找到「已下载的应用」→ 打开「招行红包助手」。
     <div class="tip">如果 Android 13~15 提示「受限设置」开关灰显：回到桌面长按「招行红包助手」图标 → <b>应用信息</b> → 右上角 <b>「···」</b> → 点一次 <b>「允许受限设置」</b>，再回去就能打开了。</div>
   </div>
-  <div class="step"><span class="badge">3</span><b>填入中控地址和口令并测试连接</b>：中控地址填写 <code>{html.escape(display_addr)}</code>、短码保持 <code>auto</code>，在「可选 Token」框填入部署者提供的口令，点「测试连接」确认绿灯。</div>
-  <div class="step"><span class="badge">4</span><b>先手动登录招商银行 App</b>，再切回「招行红包助手」点 <b>「② 开始自动领最新招行红包」</b> 即可全自动领取！</div>
-  <div class="tip">安全说明：遇到招行登录、密码、购买、转账、借贷/额度页会自动停机交还本人；运行中屏幕顶部有悬浮胶囊，随时可点红色 <b>「急停」</b> 立即中止。</div>
+  <div class="step"><span class="badge">3</span><b>先手动登录招商银行 App</b>，切回助手点 <b>「② 一键开始自动领全部招行红包」</b> 即可全自动领完！</div>
+  <div class="tip">安全说明：遇到招行登录、密码、购买、转账、借贷/额度页会自动停机交还本人；运行中屏幕顶部有悬浮进度条，随时可点红色 <b>「急停」</b> 立即中止。</div>
+</div>
+<div class="card" style="text-align:center">
+  <h3 style="margin-top:0">📢 关注公众号「云中雀君」获取后续版本更新</h3>
+  <p style="font-size:13px;color:#4b5563;margin:4px 0 12px">长按识别下方二维码或微信搜索 <b>云中雀君</b>，第一时间获取最新安装包与活动同步通知</p>
+  <img src="/assets/wechat_official_qr.jpg" alt="云中雀君公众号二维码" style="max-width:220px;width:100%;border-radius:10px;border:1px solid #e5e7eb" />
 </div>
 </body></html>"""
 
@@ -1234,8 +1249,15 @@ code{{background:#f1f5f9;padding:2px 6px;border-radius:6px;font-size:13px}}
         return FileResponse(
             path=str(eng.apk_path),
             media_type="application/vnd.android.package-archive",
-            filename="cmb-redpacket-pilot-v1.1.apk",
+            filename="cmb-redpacket-pilot-v1.2.6.apk",
         )
+
+    @app.get("/assets/wechat_official_qr.jpg")
+    def wechat_official_qr() -> FileResponse:
+        qr_path = ROOT / "assets" / "wechat_official_qr.jpg"
+        if not qr_path.exists():
+            raise HTTPException(status_code=404, detail="QR image not found")
+        return FileResponse(path=str(qr_path), media_type="image/jpeg")
 
     @app.get("/api/v1/cmb/queue")
     def get_queue(

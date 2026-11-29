@@ -41,11 +41,12 @@ data class DecisionResponse(
 
 class PilotApiClient(
     rawBaseUrl: String,
-    private val token: String = "",
+    rawToken: String = "",
     private val deviceId: String = "default",
     private val deviceName: String = "",
 ) {
     private val baseUrl = rawBaseUrl.trim().trimEnd('/')
+    private val token = rawToken.trim().replace(Regex("[\\r\\n\\s]+"), "")
 
     private fun enc(s: String): String = URLEncoder.encode(s.trim(), "UTF-8")
 
@@ -80,6 +81,9 @@ class PilotApiClient(
                 val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
                 if (code in 200..299) {
                     return JSONObject(text)
+                }
+                if (code == 401) {
+                    throw IllegalStateException("访问口令(Token)未填写或填错了(HTTP 401)！请向分享者索取口令，粘贴到「访问口令」输入框后再试")
                 }
                 if (code in listOf(502, 503, 504) && attempt < retryDelays.size) {
                     lastErr = IllegalStateException("HTTP $code: ${text.take(120)}")

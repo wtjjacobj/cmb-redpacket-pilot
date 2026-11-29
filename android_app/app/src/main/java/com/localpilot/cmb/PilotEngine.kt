@@ -115,9 +115,9 @@ object PilotEngine {
             return
         }
         PilotState.stopRequested.set(false)
-        PilotState.sessionCashTotal = 0.0
-        PilotState.sessionCompleted = 0
+        PilotState.resetBatchProgress(code = cmbCode, total = 0)
         PilotState.statusText = "正在启动招行自动领取..."
+        PilotState.currentDetail = "正在连接中控获取最新活动列表..."
         PilotState.notifyListeners()
 
         scope.launch {
@@ -136,6 +136,9 @@ object PilotEngine {
                 val api = PilotApiClient(serverUrl, token, deviceId = deviceId, deviceName = deviceName)
                 val q = api.fetchQueue(cmbCode, limit = limit, refresh = refreshQueue)
                 val activeCode = q.code
+                PilotState.batchCode = activeCode
+                PilotState.batchTotal = q.items.size
+                PilotState.currentDetail = "已拉取目录 $activeCode，本批 ${q.items.size} 条待领"
                 PilotState.log("📋 目录 $activeCode ($deviceName): 总计 ${q.totalCount} 条，本机已结算 ${q.settledCount}，待领 ${q.remainingCount}（本批 ${q.items.size} 条）")
                 if (q.items.isEmpty()) {
                     PilotState.log("🎉 当前目录 $activeCode 本机已全部领完/结算！")
@@ -143,15 +146,22 @@ object PilotEngine {
                 }
 
                 var hitLoginWall = false
+                var consecutiveLoginStops = 0
                 for ((idx, item) in q.items.withIndex()) {
                     if (PilotState.stopRequested.get()) break
                     val shortId = item.activityId.takeLast(8)
+                    PilotState.batchCurrentIndex = idx + 1
+                    PilotState.currentActivityShort = shortId
+                    PilotState.currentStep = 0
+                    PilotState.currentAction = "open"
+                    PilotState.currentDetail = "正在打开活动 $shortId (${item.importDate})"
                     val progressPrefix = "${idx + 1}/${q.items.size} · ¥${String.format("%.2f", PilotState.sessionCashTotal)}"
                     PilotState.updateOverlay("$progressPrefix · 打开 $shortId")
                     PilotState.log("\n>>> [${idx + 1}/${q.items.size}] 打开活动 $shortId (${item.importDate})")
 
                     val opened = svc.openCmbActivity(item.url)
                     if (!opened) {
+                        PilotState.sessionSkipped += 1
                         PilotState.log("❌ 拉起活动失败，跳过 $shortId")
                         continue
                     }
@@ -163,6 +173,7 @@ object PilotEngine {
                     var finalReason = ""
                     var stepsTaken = 0
                     val maxSteps = 28
+                    PilotState.currentMaxSteps = maxSteps
 
                     for (step in 1..maxSteps) {
                         if (PilotState.stopRequested.get()) {
@@ -170,6 +181,7 @@ object PilotEngine {
                             break
                         }
                         stepsTaken = step
+                        PilotState.currentStep = step
                         val (sw, sh) = svc.getRealScreenSize()
                         val cap = svc.captureScreenJpegBase64(maxWidth = 720, quality = 74)
                         val nodes = svc.collectUiNodes()
@@ -190,16 +202,20 @@ object PilotEngine {
                         } catch (netErr: Throwable) {
                             finalStatus = "stalled"
                             finalReason = "网络异常跳过本条: ${netErr.message}"
+                            PilotState.currentDetail = finalReason
                             PilotState.log("⚠️ 本条活动网络异常，跳过继续下一条: ${netErr.message}")
                             break
                         }
 
                         val tokInfo = if (dec.stepTokens > 0) "${dec.stepTokens}tok" else "0tok"
+                        PilotState.currentAction = dec.action
+                        PilotState.currentDetail = dec.reason.ifBlank { "${dec.pageState} -> ${dec.action}" }
                         PilotState.log("  [s%02d %s %s] %s -> %s | %s".format(step, dec.source, tokInfo, dec.pageState, dec.action, dec.reason.take(48)))
                         PilotState.updateOverlay("$progressPrefix · s$step ${dec.action}")
 
                         when (dec.action) {
                             "finish_subtask" -> {
+                                consecutiveLoginStops = 0
                                 finalStatus = "completed"
                                 finalAmount = dec.claimedAmount
                                 finalReason = dec.reason
@@ -211,17 +227,29 @@ object PilotEngine {
                                 break
                             }
                             "skip_item" -> {
+                                consecutiveLoginStops = 0
                                 finalStatus = dec.forcedStatus ?: "skipped"
                                 finalReason = dec.reason
+                                PilotState.sessionSkipped += 1
                                 break
                             }
                             "hard_stop" -> {
-                                finalStatus = if (dec.isLoginStop) "hard_stop" else "risk_skipped"
                                 finalReason = dec.reason
                                 if (dec.isLoginStop) {
-                                    hitLoginWall = true
-                                    PilotState.log("🛑 触发安全闸（需人工登录/敏感页保护），已自动暂停整批任务！")
+                                    consecutiveLoginStops += 1
+                                    if (consecutiveLoginStops >= 2) {
+                                        finalStatus = "hard_stop"
+                                        hitLoginWall = true
+                                        PilotState.log("🛑 连续 $consecutiveLoginStops 条活动触发登录/敏感页保护，已自动暂停整批任务，请先登录招行后再继续！")
+                                    } else {
+                                        finalStatus = "risk_skipped"
+                                        PilotState.sessionSkipped += 1
+                                        PilotState.log("🛡️ 本条活动偶发登录态/敏感页拦截（$finalReason），安全跳过继续下一条")
+                                    }
                                 } else {
+                                    consecutiveLoginStops = 0
+                                    finalStatus = "risk_skipped"
+                                    PilotState.sessionSkipped += 1
                                     PilotState.log("🛡️ 触发单活动风控拦截（$finalReason），安全跳过继续下一条")
                                 }
                                 break
@@ -229,6 +257,7 @@ object PilotEngine {
                             "escalate_teacher" -> {
                                 finalStatus = "stalled"
                                 finalReason = dec.reason
+                                PilotState.sessionSkipped += 1
                                 break
                             }
                             "tap_id", "tap_norm" -> {

@@ -1,21 +1,29 @@
 package com.localpilot.cmb
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,15 +62,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Migrate old v1.0 hardcoded "SsqN" preference to "auto" so all phones follow Mac global feed
-        if (prefs.getInt("prefs_ver", 1) < 2) {
+        // Migrate old preferences: default to "auto" feed and 500 (claim all)
+        if (prefs.getInt("prefs_ver", 1) < 3) {
             val oldCode = prefs.getString("cmb_code", "")
-            val editor = prefs.edit().putInt("prefs_ver", 2)
+            val editor = prefs.edit().putInt("prefs_ver", 3)
             if (oldCode == "SsqN" || oldCode.isNullOrBlank()) {
                 editor.putString("cmb_code", "auto")
             }
-            if ((prefs.getString("cmb_limit", "20")?.toIntOrNull() ?: 20) <= 20) {
-                editor.putString("cmb_limit", "100")
+            if ((prefs.getString("cmb_limit", "500")?.toIntOrNull() ?: 500) <= 100) {
+                editor.putString("cmb_limit", "500")
             }
             editor.apply()
         }
@@ -143,13 +151,13 @@ class MainActivity : Activity() {
             }
         }
         header.addView(TextView(this).apply {
-            text = "招行红包助手 v1.2"
+            text = "招行红包助手 v1.2.6"
             setTextColor(Color.WHITE)
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
         })
         runStatusTv = TextView(this).apply {
-            text = "状态：待命 · 本机 ID: $devId"
+            text = "状态：待命 · 免配置打开即用（默认领全部红包）"
             setTextColor(Color.parseColor("#FEE2E2"))
             textSize = 12.5f
             setPadding(0, dp(4), 0, 0)
@@ -157,7 +165,7 @@ class MainActivity : Activity() {
         header.addView(runStatusTv)
         root.addView(header)
 
-        // Accessibility permission card
+        // Step 1: Accessibility permission card
         val permCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -178,7 +186,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(10))
         })
         val openAccessBtn = Button(this).apply {
-            text = "去开启 / 检查无障碍服务"
+            text = "① 去开启 / 检查无障碍服务"
             btnStyle(this, "#1F2937")
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -187,8 +195,8 @@ class MainActivity : Activity() {
         permCard.addView(openAccessBtn)
         root.addView(permCard)
 
-        // Server & device config card
-        val cfgCard = LinearLayout(this).apply {
+        // Step 2: Primary one-tap action card (front and center!)
+        val actCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = cardBg()
@@ -196,29 +204,120 @@ class MainActivity : Activity() {
                 topMargin = dp(12)
             }
         }
-        cfgCard.addView(TextView(this).apply {
-            text = "中控地址与本机标识（每台手机独立去重领全量）"
-            setTextColor(Color.parseColor("#111827"))
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(8))
+        actCard.addView(TextView(this).apply {
+            text = "先手动登录招商银行 App，再点下方按钮一键领全部红包："
+            setTextColor(Color.parseColor("#374151"))
+            textSize = 13f
+            setPadding(0, 0, 0, dp(10))
         })
+        val startBtn = Button(this).apply {
+            text = "② 一键开始自动领全部招行红包"
+            btnStyle(this, "#DC2626")
+            textSize = 15.5f
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                savePrefs()
+                PilotEngine.runCmbBatch(
+                    context = applicationContext,
+                    serverUrl = serverInput.text.toString(),
+                    token = tokenInput.text.toString(),
+                    cmbCode = codeInput.text.toString().ifBlank { "auto" },
+                    limit = limitInput.text.toString().toIntOrNull()?.coerceIn(1, 500) ?: 500,
+                    deviceId = getOrCreateDeviceId(),
+                    deviceName = deviceNameInput.text.toString().trim().ifBlank { defaultName },
+                    refreshQueue = false,
+                )
+            }
+        }
+        val subActRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+        val probeBtn = Button(this).apply {
+            text = "5 秒探针测试"
+            btnStyle(this, "#D97706")
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                savePrefs()
+                PilotEngine.runCompatibilityProbe(
+                    context = applicationContext,
+                    serverUrl = serverInput.text.toString(),
+                    token = tokenInput.text.toString(),
+                    cmbCode = codeInput.text.toString().ifBlank { "auto" },
+                    deviceId = getOrCreateDeviceId(),
+                    deviceName = deviceNameInput.text.toString().trim().ifBlank { defaultName },
+                )
+            }
+        }
+        val stopBtn = Button(this).apply {
+            text = "停止当前任务"
+            btnStyle(this, "#6B7280")
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { PilotState.requestStop("在主界面点击停止") }
+        }
+        subActRow.addView(probeBtn)
+        subActRow.addView(stopBtn)
+        actCard.addView(startBtn)
+        actCard.addView(subActRow)
+        root.addView(actCard)
+
+        // Collapsible advanced config card (collapsed by default when server URL is pre-configured!)
+        val savedServerUrl = prefs.getString("server_url", BuildConfig.DEFAULT_SERVER_URL) ?: BuildConfig.DEFAULT_SERVER_URL
+        val hasServerPreconfigured = savedServerUrl.isNotBlank()
+
+        val cfgCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = cardBg()
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+        }
+        val cfgBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (hasServerPreconfigured) View.GONE else View.VISIBLE
+            setPadding(0, dp(10), 0, 0)
+        }
+        val cfgToggleTv = TextView(this).apply {
+            text = if (hasServerPreconfigured) {
+                "▸ 高级设置（已自动配置好，普通用户无需填写）"
+            } else {
+                "▾ 高级设置（请填写你的中控服务地址）"
+            }
+            setTextColor(Color.parseColor("#4B5563"))
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setOnClickListener {
+                val expanding = cfgBody.visibility != View.VISIBLE
+                cfgBody.visibility = if (expanding) View.VISIBLE else View.GONE
+                text = if (expanding) {
+                    "▾ 高级设置（收起）"
+                } else {
+                    "▸ 高级设置（已自动配置好，普通用户无需填写）"
+                }
+            }
+        }
+        cfgCard.addView(cfgToggleTv)
+
         serverInput = makeInput(
             "中控服务地址，如 http://your-server-ip:8765",
-            prefs.getString("server_url", BuildConfig.DEFAULT_SERVER_URL) ?: BuildConfig.DEFAULT_SERVER_URL,
+            savedServerUrl,
             InputType.TYPE_TEXT_VARIATION_URI,
         )
-        cfgCard.addView(serverInput)
+        cfgBody.addView(serverInput)
 
         deviceNameInput = makeInput(
-            "本机别名（如 主力红米 / 备用机1）",
+            "本机别名（自动识别型号，可改名）",
             defaultName,
         ).apply {
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             }
         }
-        cfgCard.addView(deviceNameInput)
+        cfgBody.addView(deviceNameInput)
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -227,7 +326,7 @@ class MainActivity : Activity() {
             }
         }
         codeInput = makeInput(
-            "auto=自动跟随中控最新",
+            "auto=自动跟随最新",
             prefs.getString("cmb_code", "auto") ?: "auto",
         ).apply {
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1.25f).apply {
@@ -235,25 +334,25 @@ class MainActivity : Activity() {
             }
         }
         limitInput = makeInput(
-            "条数",
-            prefs.getString("cmb_limit", "100") ?: "100",
+            "条数(500=全部)",
+            prefs.getString("cmb_limit", "500") ?: "500",
             InputType.TYPE_CLASS_NUMBER,
         ).apply {
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 0.75f)
         }
         row.addView(codeInput)
         row.addView(limitInput)
-        cfgCard.addView(row)
+        cfgBody.addView(row)
 
         tokenInput = makeInput(
-            "可选 Token（迁公网 VPS 时填写，局域网可留空）",
+            "可选口令（默认无需填写）",
             prefs.getString("token", "") ?: "",
         ).apply {
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             }
         }
-        cfgCard.addView(tokenInput)
+        cfgBody.addView(tokenInput)
 
         val testConnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -275,66 +374,9 @@ class MainActivity : Activity() {
         }
         testConnRow.addView(testConnBtn)
         testConnRow.addView(syncBtn)
-        cfgCard.addView(testConnRow)
+        cfgBody.addView(testConnRow)
+        cfgCard.addView(cfgBody)
         root.addView(cfgCard)
-
-        // Action buttons card
-        val actCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = cardBg()
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(12)
-            }
-        }
-        val probeBtn = Button(this).apply {
-            text = "① 5 秒探针测试（验招行截屏与手势）"
-            btnStyle(this, "#D97706")
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-            setOnClickListener {
-                savePrefs()
-                PilotEngine.runCompatibilityProbe(
-                    context = applicationContext,
-                    serverUrl = serverInput.text.toString(),
-                    token = tokenInput.text.toString(),
-                    cmbCode = codeInput.text.toString().ifBlank { "auto" },
-                    deviceId = getOrCreateDeviceId(),
-                    deviceName = deviceNameInput.text.toString().trim().ifBlank { defaultName },
-                )
-            }
-        }
-        val startBtn = Button(this).apply {
-            text = "② 开始自动领最新招行红包"
-            btnStyle(this, "#DC2626")
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
-            }
-            setOnClickListener {
-                savePrefs()
-                PilotEngine.runCmbBatch(
-                    context = applicationContext,
-                    serverUrl = serverInput.text.toString(),
-                    token = tokenInput.text.toString(),
-                    cmbCode = codeInput.text.toString().ifBlank { "auto" },
-                    limit = limitInput.text.toString().toIntOrNull()?.coerceIn(1, 500) ?: 100,
-                    deviceId = getOrCreateDeviceId(),
-                    deviceName = deviceNameInput.text.toString().trim().ifBlank { defaultName },
-                    refreshQueue = false,
-                )
-            }
-        }
-        val stopBtn = Button(this).apply {
-            text = "停止当前任务"
-            btnStyle(this, "#6B7280")
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            }
-            setOnClickListener { PilotState.requestStop("在主界面点击停止") }
-        }
-        actCard.addView(probeBtn)
-        actCard.addView(startBtn)
-        actCard.addView(stopBtn)
-        root.addView(actCard)
 
         // Real-time log panel
         val logCard = LinearLayout(this).apply {
@@ -379,8 +421,99 @@ class MainActivity : Activity() {
         logCard.addView(logScroll)
         root.addView(logCard)
 
+        // WeChat Official Account follow card for future updates
+        val followCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = cardBg("#FFFFFF", "#E5E7EB", 14)
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+        }
+        followCard.addView(TextView(this).apply {
+            text = "📢 关注公众号「云中雀君」获取后续版本更新"
+            setTextColor(Color.parseColor("#111827"))
+            textSize = 14.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        })
+        followCard.addView(TextView(this).apply {
+            text = "新版本发布、最新活动同步与适配通知都会第一时间推送，保存二维码后用微信扫一扫或直接搜名称关注"
+            setTextColor(Color.parseColor("#6B7280"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(10))
+        })
+        val qrView = ImageView(this).apply {
+            setImageResource(R.drawable.qr_wechat_official)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(210), LayoutParams.WRAP_CONTENT)
+        }
+        followCard.addView(qrView)
+
+        val followBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+        }
+        val saveQrBtn = Button(this).apply {
+            text = "保存二维码到相册"
+            btnStyle(this, "#059669")
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener { saveQrToGallery() }
+        }
+        val copyMpBtn = Button(this).apply {
+            text = "复制「云中雀君」"
+            btnStyle(this, "#2563EB")
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                try {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("wechat_official", "云中雀君"))
+                    Toast.makeText(this@MainActivity, "已复制「云中雀君」，去微信搜索关注即可", Toast.LENGTH_SHORT).show()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        followBtnRow.addView(saveQrBtn)
+        followBtnRow.addView(copyMpBtn)
+        followCard.addView(followBtnRow)
+        root.addView(followCard)
+
         rootScroll.addView(root)
         setContentView(rootScroll)
+    }
+
+    private fun saveQrToGallery() {
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "yunzhongquejun_qr_${System.currentTimeMillis()}.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/招行红包助手")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri == null) {
+                Toast.makeText(this, "保存失败，请直接截屏后微信扫码", Toast.LENGTH_SHORT).show()
+                return
+            }
+            resources.openRawResource(R.drawable.qr_wechat_official).use { input ->
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    input.copyTo(output)
+                }
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            contentResolver.update(uri, values, null, null)
+            Toast.makeText(this, "✅ 二维码已保存到相册，打开微信扫一扫即可关注", Toast.LENGTH_LONG).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "保存失败(${t.message})，可直接截屏微信扫码", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun savePrefs() {
@@ -388,7 +521,7 @@ class MainActivity : Activity() {
             .putString("server_url", serverInput.text.toString().trim())
             .putString("device_name", deviceNameInput.text.toString().trim())
             .putString("cmb_code", codeInput.text.toString().trim().ifBlank { "auto" })
-            .putString("cmb_limit", limitInput.text.toString().trim().ifBlank { "100" })
+            .putString("cmb_limit", limitInput.text.toString().trim().ifBlank { "500" })
             .putString("token", tokenInput.text.toString().trim())
             .apply()
     }
