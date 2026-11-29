@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from PIL import Image, ImageStat
 from pydantic import BaseModel, Field
 
-from .llm_client import LocalMLXClient, LocalOpenAIClient
+from .llm_client import LocalMLXClient, LocalOpenAIClient, MiniMaxCodingPlanVLMClient
 from .perception import hamming_distance_hex, perceive_screenshot
 from .progress import ProgressTracker
 from .runner import _cmb_has_pending_task, detect_cmb_l0_decision
@@ -552,7 +552,12 @@ class HubEngine:
         if self._client_factory is not None:
             self._student_client = self._client_factory()
             return self._student_client
+        vlm_backend = os.environ.get("PILOT_VLM_BACKEND", "").strip().lower()
         server_url = os.environ.get("PILOT_OPENAI_URL", "").strip()
+        if vlm_backend == "minimax_coding_plan" or "coding_plan/vlm" in server_url:
+            endpoint = server_url if "coding_plan/vlm" in server_url else "https://api.minimaxi.com/v1/coding_plan/vlm"
+            self._student_client = MiniMaxCodingPlanVLMClient(endpoint=endpoint)
+            return self._student_client
         if server_url:
             model_name = os.environ.get("PILOT_OPENAI_MODEL", "mlx-community/Qwen3.6-35B-A3B-4bit")
             self._student_client = LocalOpenAIClient(base_url=server_url, model=model_name)

@@ -241,3 +241,106 @@ class LocalOpenAIClient:
             generation_tokens=g_toks,
             model_id=self.model,
         )
+
+
+class MiniMaxCodingPlanVLMClient:
+    """Multimodal VLM client for MiniMax Coding/Token Plan (/v1/coding_plan/vlm)."""
+
+    def __init__(
+        self,
+        endpoint: str = "https://api.minimaxi.com/v1/coding_plan/vlm",
+        api_key: Optional[str] = None,
+        timeout: float = 60.0,
+    ):
+        self.endpoint = endpoint.strip()
+        self.api_key = (api_key or "").strip()
+        self.timeout = timeout
+
+    def decide(
+        self,
+        frame: PerceptionFrame,
+        domain: str,
+        goal: str,
+        subtask: Optional[str] = None,
+        recent_steps: Optional[list[str]] = None,
+        extra_context: Optional[str] = None,
+        use_som_image: bool = True,
+        force_thinking: Optional[bool] = None,
+    ) -> InferenceResult:
+        import os
+        import urllib.request
+
+        img_path = Path(frame.som_image_path if (use_som_image and frame.som_image_path) else frame.image_path)
+        b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+        mime = "image/jpeg" if img_path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+        user_prompt = build_step_user_prompt(
+            frame=frame,
+            domain=domain,
+            goal=goal,
+            subtask=subtask,
+            recent_steps=recent_steps,
+            extra_context=extra_context,
+        )
+        full_prompt = (
+            f"{SYSTEM_PROMPT_CORE}\n\n{user_prompt}\n\n"
+            "请只输出一行严格合法的 JSON 对象，不要输出 markdown 代码块或任何多余说明。"
+        )
+        key = (
+            self.api_key
+            or os.environ.get("MINIMAX_API_KEY")
+            or os.environ.get("PILOT_OPENAI_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or ""
+        ).strip()
+        payload = json.dumps(
+            {
+                "prompt": full_prompt,
+                "image_url": f"data:{mime};base64,{b64}",
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+        t0 = time.perf_counter()
+        raw_text = ""
+        err: Optional[str] = None
+        try:
+            req = urllib.request.Request(
+                self.endpoint,
+                data=payload,
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            base_resp = body.get("base_resp") or {}
+            if base_resp.get("status_code", 0) != 0:
+                err = f"minimax_vlm_err:{base_resp.get('status_code')}:{base_resp.get('status_msg')}"
+            else:
+                raw_text = str(body.get("content") or "")
+        except Exception as exc:
+            err = f"minimax_vlm_http_err:{type(exc).__name__}:{exc}"
+
+        elapsed = time.perf_counter() - t0
+        if err is not None:
+            return InferenceResult(
+                raw_text=raw_text,
+                decision=None,
+                parse_error=err,
+                elapsed_sec=round(elapsed, 3),
+                prompt_tokens=0,
+                generation_tokens=0,
+                model_id="minimax-coding-plan-vlm",
+            )
+        decision, parse_err = parse_step_decision(raw_text, default_domain=domain)
+        return InferenceResult(
+            raw_text=raw_text,
+            decision=decision,
+            parse_error=parse_err,
+            elapsed_sec=round(elapsed, 3),
+            prompt_tokens=0,
+            generation_tokens=0,
+            model_id="minimax-coding-plan-vlm",
+        )
