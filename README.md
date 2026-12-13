@@ -1,3 +1,17 @@
+# CMB Redpacket Pilot — Multimodal Android Automation Framework
+
+> **English Overview** | [中文完整文档](#cmb-redpacket-pilot--招行红包助手--本地多模态手机自动执行框架)
+
+An open-source, safety-first, low-token **Android UI automation framework** combining a standalone **Android 11+ `AccessibilityService` app** (zero-USB, cross-network multi-device isolation) with a **deterministic L0 zero-token finite-state machine**, **Vision-Language Model (VLM) fallback**, and **Apple Silicon MLX LoRA distillation**.
+
+### Architecture Highlights
+- **Standalone Android Client (No USB / No ADB required)**: Native `AccessibilityService` screenshot capture, view-hierarchy inspection, gesture injection, clipboard input, and floating emergency-stop overlay across 4G/5G/Wi-Fi.
+- **L0 Deterministic FSM + VLM Fallback**: High-frequency UI flows run at millisecond latency with zero LLM token cost; unfamiliar screens fall back to multimodal VLM reasoning.
+- **Multi-Device Isolation & Hot Config Sync**: Per-device deduplication and ledgering via `device_id`, managed through a FastAPI web console.
+- **Hardcoded SafetyGate**: Enforces strict pre-action policies — never interacts with login, passwords, OTPs, payments, transfers, credit/loan pages, or `FLAG_SECURE` screens.
+
+---
+
 # CMB Redpacket Pilot · 招行红包助手 & 本地多模态手机自动执行框架
 
 > **端云协同 / 零 API 费本地运行 · 支持独立 Android App（免数据线跨网多机并发）+ ADB 模式 + Apple Silicon MLX LoRA 蒸馏**
